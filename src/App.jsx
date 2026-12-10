@@ -35,7 +35,10 @@ Chart.register(
 )
 
 const API_BASE = 'https://ws.audioscrobbler.com/2.0/'
-const DEFAULT_API_KEY = '3426144fbd1fffafc8951311aa7b7319'
+// Set VITE_LASTFM_API_KEY (see .env.example) to use your own key; the bundled key is a fallback.
+const DEFAULT_API_KEY = import.meta.env.VITE_LASTFM_API_KEY || '3426144fbd1fffafc8951311aa7b7319'
+// Last.fm error codes that mean the API key itself is the problem, not the request.
+const API_KEY_ERRORS = new Set([10, 26, 33])
 const FALLBACK_IMAGE = 'https://lastfm.freetls.fastly.net/i/u/300x300/2a96cbd8b46e442fc41c2b86b821562f.png'
 const periodLabel = (period) => {
   if (period === 'overall') return 'Overall'
@@ -350,6 +353,12 @@ export default function App() {
     const data = await response.json()
 
     if (data.error) {
+      if (API_KEY_ERRORS.has(Number(data.error))) {
+        throw new Error(
+          `Last.fm rejected this site's API key (error ${data.error}: ${data.message}). ` +
+          'If you are hosting Lade.Fm, set VITE_LASTFM_API_KEY to your own key.'
+        )
+      }
       throw new Error(data.message || 'API Error')
     }
 
