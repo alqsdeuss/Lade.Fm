@@ -420,6 +420,17 @@ input[type='text']:focus {
   color: var(--lastfm-red);
 }
 
+.profile-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.profile-actions .logout-btn {
+  margin-left: 0;
+}
+
 .stats-overview {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -1613,8 +1624,13 @@ body[data-theme='dark'] .onboarding-card::before {
     align-items: flex-start;
   }
 
-  .logout-btn {
+  .logout-btn,
+  .profile-actions {
     align-self: flex-start;
+  }
+
+  .profile-actions {
+    margin-left: 0;
   }
 
   .notfound-card {

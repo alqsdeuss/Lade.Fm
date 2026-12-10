@@ -102,7 +102,9 @@ const useChart = () => {
 
 export default function App() {
   const [username, setUsername] = useLocalStorage('lastfm_username', '')
+  const [sharedUser] = useState(() => new URLSearchParams(window.location.search).get('user')?.trim() || '')
   const [inputUsername, setInputUsername] = useState(username)
+  const [shareCopied, setShareCopied] = useState(false)
   const [theme, setTheme] = useLocalStorage('theme', getPreferredTheme())
   const [activeTab, setActiveTab] = useState('overview')
   const [loading, setLoading] = useState(false)
@@ -247,11 +249,22 @@ export default function App() {
   }, [theme])
 
   useEffect(() => {
-    if (username) {
-      setInputUsername(username)
-      loadAllData(username)
+    // A shared link (?user=name) takes priority over the saved username.
+    const initialUser = sharedUser || username
+    if (initialUser) {
+      if (initialUser !== username) setUsername(initialUser)
+      setInputUsername(initialUser)
+      loadAllData(initialUser)
     }
   }, [])
+
+  useEffect(() => {
+    // Keep the address bar shareable: it always points at the loaded profile.
+    const url = new URL(window.location.href)
+    if (username) url.searchParams.set('user', username)
+    else url.searchParams.delete('user')
+    window.history.replaceState(null, '', url)
+  }, [username])
 
   useEffect(() => {
     if (dataReady && username && activeTab === 'overview') {
@@ -1010,7 +1023,20 @@ export default function App() {
     setUsername('')
     setInputUsername('')
     setShowLogout(false)
-    window.location.reload()
+    // Drop ?user= so the reload doesn't sign straight back into the same profile.
+    window.location.replace(window.location.pathname)
+  }
+
+  const copyShareLink = async () => {
+    const link = `${window.location.origin}${window.location.pathname}?user=${encodeURIComponent(username)}`
+    try {
+      await navigator.clipboard.writeText(link)
+      setShareCopied(true)
+      window.setTimeout(() => setShareCopied(false), 2000)
+    } catch (err) {
+      // Clipboard API can be unavailable (insecure context, denied permission).
+      window.prompt('Copy this link to share your stats:', link)
+    }
   }
 
   const toggleTheme = () => setTheme(theme === 'dark' ? 'light' : 'dark')
@@ -1143,7 +1169,12 @@ export default function App() {
                         </div>
                       </div>
                     </div>
-                    <button className="logout-btn" onClick={logout}>Logout</button>
+                    <div className="profile-actions">
+                      <button className="logout-btn share-btn" type="button" onClick={copyShareLink}>
+                        {shareCopied ? 'Link copied!' : 'Copy link'}
+                      </button>
+                      <button className="logout-btn" type="button" onClick={logout}>Logout</button>
+                    </div>
                   </div>
                 </div>
 
