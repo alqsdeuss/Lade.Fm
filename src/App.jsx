@@ -393,7 +393,8 @@ export default function App() {
     }
     const registerDate = new Date(info.registered.unixtime * 1000)
     const daysSince = Math.max(1, Math.floor((Date.now() - registerDate.getTime()) / (1000 * 60 * 60 * 24)))
-    const avgDaily = Math.round(parseInt(info.playcount, 10) / daysSince)
+    const exactDaily = (parseInt(info.playcount, 10) || 0) / daysSince
+    const avgDaily = Math.round(exactDaily)
 
     setProfile({
       name: info.realname || info.name,
@@ -412,17 +413,23 @@ export default function App() {
       recentStreak: daysSince.toLocaleString()
     }))
 
-    const currentScrobbles = parseInt(info.playcount, 10)
+    const currentScrobbles = parseInt(info.playcount, 10) || 0
     const nextMilestone = Math.ceil((currentScrobbles + 1) / 1000) * 1000
     const remaining = nextMilestone - currentScrobbles
-    const daysToMilestone = Math.ceil(remaining / avgDaily)
-    const milestoneDate = new Date()
-    milestoneDate.setDate(milestoneDate.getDate() + daysToMilestone)
+    // Use the unrounded rate so low-activity accounts (< 0.5 plays/day) don't divide by zero.
+    let milestoneText = 'Not enough activity to estimate'
+    if (exactDaily > 0) {
+      const daysToMilestone = Math.ceil(remaining / exactDaily)
+      const milestoneDate = new Date()
+      milestoneDate.setDate(milestoneDate.getDate() + daysToMilestone)
+      const dayLabel = daysToMilestone === 1 ? 'day' : 'days'
+      milestoneText = `Est. ${milestoneDate.toLocaleDateString()} (${daysToMilestone.toLocaleString()} ${dayLabel})`
+    }
 
     setExtendedStats((prev) => ({
       ...prev,
       nextMilestone: nextMilestone.toLocaleString(),
-      milestoneDate: `Est. ${milestoneDate.toLocaleDateString()} (${daysToMilestone} days)`,
+      milestoneDate: milestoneText,
       milestoneProgress: ((currentScrobbles % 1000) / 1000) * 100
     }))
   }
