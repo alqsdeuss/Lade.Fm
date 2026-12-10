@@ -1054,7 +1054,13 @@ export default function App() {
           <>
             {!isAuthed && (
               <div id="setupSection" className="setup-wrapper">
-                <div className="setup-card">
+                <form
+                  className="setup-card"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    saveAndLoad()
+                  }}
+                >
                   <h2>Connect Your Last.fm Account</h2>
                   <p className="setup-description">
                     Enter your Last.fm username to unlock comprehensive music statistics, charts, and insights about your listening habits.
@@ -1065,12 +1071,15 @@ export default function App() {
                       type="text"
                       id="username"
                       placeholder="Enter your username"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       value={inputUsername}
                       onChange={(event) => setInputUsername(event.target.value)}
                     />
                   </div>
-                  <button className="btn-primary" onClick={saveAndLoad}>Load Statistics</button>
-                </div>
+                  <button className="btn-primary" type="submit">Load Statistics</button>
+                </form>
               </div>
             )}
 
