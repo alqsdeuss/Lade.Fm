@@ -61,6 +61,12 @@ const useLocalStorage = (key, initialValue) => {
   return [value, setValue]
 }
 
+// Last.fm returns a single object instead of an array when a list has one entry.
+const toArray = (value) => {
+  if (Array.isArray(value)) return value
+  return value ? [value] : []
+}
+
 const getItemImage = (item) => {
   if (!item || !item.image) return FALLBACK_IMAGE
   return item.image?.[3]?.['#text'] || item.image?.[2]?.['#text'] || item.image?.[1]?.['#text'] || FALLBACK_IMAGE
@@ -276,7 +282,7 @@ export default function App() {
     const loadDevNowPlaying = async () => {
       try {
         const data = await fetchLastFM('user.getrecenttracks', { limit: 1 }, 'lendeerts')
-        const track = data.recenttracks.track?.[0]
+        const track = toArray(data.recenttracks?.track)[0]
         const isPlaying = Boolean(track?.['@attr']?.nowplaying)
         if (isPlaying) {
           setDevListening({
@@ -361,15 +367,24 @@ export default function App() {
 
     try {
       await loadUserInfo(user)
-      await Promise.all([
-        loadRecentTracks(user),
-        loadTopArtists(user, topPeriod.artists),
-        loadTopAlbums(user, topPeriod.albums),
-        loadTopTracks(user, topPeriod.tracks),
-        loadFriends(user),
-        loadObsessions(user, obsessionsPeriod, obsessionsLimit),
-        calculateAverageTrackLength(user)
-      ])
+      // Each section loads independently so one failing request (e.g. a private
+      // friends list) doesn't take down the rest of the dashboard.
+      const sections = [
+        ['Recent', loadRecentTracks(user)],
+        ['Top Artists', loadTopArtists(user, topPeriod.artists)],
+        ['Top Albums', loadTopAlbums(user, topPeriod.albums)],
+        ['Top Tracks', loadTopTracks(user, topPeriod.tracks)],
+        ['Friends', loadFriends(user)],
+        ['Obsessions', loadObsessions(user, obsessionsPeriod, obsessionsLimit)],
+        ['Average Track Length', calculateAverageTrackLength(user)]
+      ]
+      const results = await Promise.allSettled(sections.map(([, task]) => task))
+      const failed = sections
+        .filter((_, index) => results[index].status === 'rejected')
+        .map(([name]) => name)
+      if (failed.length) {
+        setError(`Some sections couldn't be loaded (${failed.join(', ')}). The rest of your dashboard is ready.`)
+      }
       setDataReady(true)
     } catch (err) {
       if (isUserNotFoundError(err)) {
@@ -436,13 +451,13 @@ export default function App() {
 
   const loadRecentTracks = async (user) => {
     const data = await fetchLastFM('user.getrecenttracks', { limit: 20 }, user)
-    const tracks = data.recenttracks.track || []
+    const tracks = toArray(data.recenttracks.track)
     setRecentTracks(tracks)
   }
 
   const loadTopArtists = async (user, period = 'overall') => {
     const data = await fetchLastFM('user.gettopartists', { period, limit: 50 }, user)
-    const artists = data.topartists.artist || []
+    const artists = toArray(data.topartists.artist)
     setTopArtists(artists)
     setStatsOverview((prev) => ({
       ...prev,
@@ -460,7 +475,7 @@ export default function App() {
 
   const loadTopAlbums = async (user, period = 'overall') => {
     const data = await fetchLastFM('user.gettopalbums', { period, limit: 50 }, user)
-    const albums = data.topalbums.album || []
+    const albums = toArray(data.topalbums.album)
     setTopAlbums(albums)
     setMiniTop((prev) => ({
       ...prev,
@@ -474,7 +489,7 @@ export default function App() {
 
   const loadTopTracks = async (user, period = 'overall') => {
     const data = await fetchLastFM('user.gettoptracks', { period, limit: 50 }, user)
-    const tracks = data.toptracks.track || []
+    const tracks = toArray(data.toptracks.track)
     setTopTracks(tracks)
     setMiniTop((prev) => ({
       ...prev,
@@ -489,7 +504,7 @@ export default function App() {
 
   const loadFriends = async (user) => {
     const data = await fetchLastFM('user.getfriends', { limit: 20 }, user)
-    const friendsList = data.friends.user || []
+    const friendsList = toArray(data.friends.user)
 
     const detailed = await Promise.all(
       friendsList.slice(0, 12).map(async (friend) => {
@@ -507,7 +522,7 @@ export default function App() {
 
   const loadObsessions = async (user, period = '7day', limit = 20) => {
     const data = await fetchLastFM('user.gettoptracks', { period, limit }, user)
-    setObsessions(data.toptracks.track || [])
+    setObsessions(toArray(data.toptracks?.track))
   }
 
   const getDailyScrobbles = async (user) => {
@@ -540,7 +555,7 @@ export default function App() {
 
   const getHourlyStats = async (user) => {
     const data = await fetchLastFM('user.getrecenttracks', { limit: 200 }, user)
-    const tracks = data.recenttracks.track || []
+    const tracks = toArray(data.recenttracks.track)
     const hours = new Array(24).fill(0)
 
     tracks.forEach((track) => {
@@ -588,12 +603,14 @@ export default function App() {
 
       try {
         tagsData = await fetchLastFM('user.gettoptags', { limit: 10 }, user)
-        setGenreTags(tagsData.toptags.tag.slice(0, 8))
+        setGenreTags(toArray(tagsData.toptags?.tag).slice(0, 8))
       } catch (err) {
         setGenreTags([])
       }
 
-      if (!artistsData?.topartists?.artist?.length) return
+      const chartArtists = toArray(artistsData?.topartists?.artist)
+      const chartAlbums = toArray(albumsData?.topalbums?.album)
+      if (!chartArtists.length) return
 
       let dailyStats = { labels: [], data: [] }
       let hourlyData = new Array(24).fill(0)
@@ -608,8 +625,8 @@ export default function App() {
         hourlyData = new Array(24).fill(0)
       }
 
-      const totalPlays = artistsData.topartists.artist.reduce((sum, a) => sum + parseInt(a.playcount, 10), 0)
-      const topArtistPlays = parseInt(artistsData.topartists.artist[0]?.playcount || 0, 10)
+      const totalPlays = chartArtists.reduce((sum, a) => sum + parseInt(a.playcount, 10), 0)
+      const topArtistPlays = parseInt(chartArtists[0]?.playcount || 0, 10)
       const diversity = Math.round((1 - topArtistPlays / Math.max(totalPlays, 1)) * 100)
 
       const maxActivity = dailyStats.data.length ? Math.max(...dailyStats.data) : 0
@@ -631,10 +648,10 @@ export default function App() {
           createChart(artistsCtx, {
             type: 'doughnut',
             data: {
-              labels: artistsData.topartists.artist.map((a) => a.name),
+              labels: chartArtists.map((a) => a.name),
               datasets: [
                 {
-                  data: artistsData.topartists.artist.map((a) => parseInt(a.playcount, 10)),
+                  data: chartArtists.map((a) => parseInt(a.playcount, 10)),
                   backgroundColor: [
                     '#d51007', '#e62117', '#f73227', '#ff4337', '#ff5447',
                     '#ff6557', '#ff7667', '#ff8777', '#ff9887', '#ffa997'
@@ -766,11 +783,11 @@ export default function App() {
           createChart(albumsCtx, {
             type: 'bar',
             data: {
-              labels: albumsData.topalbums.album.map((a) => a.name),
+              labels: chartAlbums.map((a) => a.name),
               datasets: [
                 {
                   label: 'Plays',
-                  data: albumsData.topalbums.album.map((a) => parseInt(a.playcount, 10)),
+                  data: chartAlbums.map((a) => parseInt(a.playcount, 10)),
                   backgroundColor: '#b31217',
                   borderRadius: 6,
                   barThickness: 28
@@ -790,7 +807,7 @@ export default function App() {
         )
       }
 
-      const weeklyTracks = weeklyData.weeklytrackchart?.track?.slice(0, 8) || []
+      const weeklyTracks = toArray(weeklyData.weeklytrackchart?.track).slice(0, 8)
       const weeklyTracksCanvas = weeklyTracksChartRef.current
       const weeklyTracksCtx = weeklyTracksCanvas?.getContext('2d')
       if (weeklyTracksCtx) {
@@ -829,7 +846,7 @@ export default function App() {
       if (tagsCtx && tagsData?.toptags?.tag) {
         const existing = Chart.getChart(tagsCanvas)
         if (existing) existing.destroy()
-        const topTags = tagsData.toptags.tag.slice(0, 8)
+        const topTags = toArray(tagsData.toptags?.tag).slice(0, 8)
         charts.push(
           createChart(tagsCtx, {
             type: 'doughnut',
@@ -870,7 +887,7 @@ export default function App() {
   const calculateAverageTrackLength = async (user) => {
     try {
       const data = await fetchLastFM('user.gettoptracks', { limit: 100, period: 'overall' }, user)
-      const tracks = data.toptracks.track || []
+      const tracks = toArray(data.toptracks.track)
       let totalSeconds = 0
       let count = 0
 
@@ -933,7 +950,7 @@ export default function App() {
     setLoading(true)
     try {
       const data = await fetchLastFM('user.gettopalbums', { period, limit: totalItems })
-      const albums = data.topalbums.album || []
+      const albums = toArray(data.topalbums.album)
       setCollageGrid((prev) => ({
         ...prev,
         items: albums
