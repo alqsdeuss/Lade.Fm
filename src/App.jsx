@@ -47,6 +47,11 @@ const periodLabel = (period) => {
   return period
 }
 
+// First-time visitors get the theme that matches their OS setting.
+const getPreferredTheme = () => (
+  window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+)
+
 const useLocalStorage = (key, initialValue) => {
   const [value, setValue] = useState(() => {
     const raw = window.localStorage.getItem(key)
@@ -98,7 +103,7 @@ const useChart = () => {
 export default function App() {
   const [username, setUsername] = useLocalStorage('lastfm_username', '')
   const [inputUsername, setInputUsername] = useState(username)
-  const [theme, setTheme] = useLocalStorage('theme', 'light')
+  const [theme, setTheme] = useLocalStorage('theme', getPreferredTheme())
   const [activeTab, setActiveTab] = useState('overview')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
