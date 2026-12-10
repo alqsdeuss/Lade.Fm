@@ -720,6 +720,19 @@ input[type='text']:focus {
   transform: translateY(-2px);
 }
 
+a.item-card,
+a.dense-card {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.item-card:focus-visible,
+a.dense-card:focus-visible {
+  outline: 2px solid var(--lastfm-red);
+  outline-offset: 2px;
+  border-color: var(--lastfm-red);
+}
+
 .item-rank {
   font-size: 18px;
   font-weight: 800;

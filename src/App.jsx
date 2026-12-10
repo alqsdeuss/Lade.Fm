@@ -1368,14 +1368,14 @@ export default function App() {
                 </div>
                 <div className="items-grid">
                   {topArtists.map((artist, index) => (
-                    <div key={artist.name} className="item-card">
+                    <a key={artist.name} className="item-card" href={artist.url} target="_blank" rel="noreferrer">
                       <div className="item-rank">#{index + 1}</div>
                       <img className="item-image" src={getItemImage(artist)} alt={artist.name} onError={(event) => { event.currentTarget.src = FALLBACK_IMAGE }} />
                       <div className="item-info">
                         <div className="item-name">{artist.name}</div>
                         <div className="item-details">{parseInt(artist.playcount, 10).toLocaleString()} scrobbles</div>
                       </div>
-                    </div>
+                    </a>
                   ))}
                 </div>
               </section>
@@ -1400,7 +1400,7 @@ export default function App() {
                 </div>
                 <div className="items-grid">
                   {topAlbums.map((album, index) => (
-                    <div key={`${album.name}-${album.artist.name}`} className="item-card">
+                    <a key={`${album.name}-${album.artist.name}`} className="item-card" href={album.url} target="_blank" rel="noreferrer">
                       <div className="item-rank">#{index + 1}</div>
                       <img className="item-image" src={getItemImage(album)} alt={album.name} onError={(event) => { event.currentTarget.src = FALLBACK_IMAGE }} />
                       <div className="item-info">
@@ -1408,7 +1408,7 @@ export default function App() {
                         <div className="item-details">{album.artist.name}</div>
                         <div className="item-plays">{parseInt(album.playcount, 10).toLocaleString()} plays</div>
                       </div>
-                    </div>
+                    </a>
                   ))}
                 </div>
               </section>
@@ -1433,7 +1433,7 @@ export default function App() {
                 </div>
                 <div className="items-grid">
                   {topTracks.map((track, index) => (
-                    <div key={`${track.name}-${track.artist.name}`} className="item-card">
+                    <a key={`${track.name}-${track.artist.name}`} className="item-card" href={track.url} target="_blank" rel="noreferrer">
                       <div className="item-rank">#{index + 1}</div>
                       <img className="item-image" src={getItemImage(track)} alt={track.name} onError={(event) => { event.currentTarget.src = FALLBACK_IMAGE }} />
                       <div className="item-info">
@@ -1441,7 +1441,7 @@ export default function App() {
                         <div className="item-details">{track.artist.name}</div>
                         <div className="item-plays">{parseInt(track.playcount, 10).toLocaleString()} plays</div>
                       </div>
-                    </div>
+                    </a>
                   ))}
                 </div>
               </section>
@@ -1455,14 +1455,14 @@ export default function App() {
                 </div>
                 <div className="items-grid">
                   {friends.map((friend) => (
-                    <div key={friend.name} className="item-card" onClick={() => window.open(friend.url, '_blank')}>
+                    <a key={friend.name} className="item-card" href={friend.url} target="_blank" rel="noreferrer">
                       <img className="item-image" style={{ borderRadius: '50%' }} src={getItemImage(friend)} alt={friend.name} onError={(event) => { event.currentTarget.src = FALLBACK_IMAGE }} />
                       <div className="item-info">
                         <div className="item-name">{friend.name}</div>
                         <div className="item-details">{friend.realname || ''}</div>
                         <div className="item-plays">{parseInt(friend.playcount || 0, 10).toLocaleString()} scrobbles</div>
                       </div>
-                    </div>
+                    </a>
                   ))}
                 </div>
               </section>
@@ -1494,7 +1494,7 @@ export default function App() {
                 </div>
                 <div className="dense-list">
                   {obsessions.map((track, index) => (
-                    <div key={`${track.name}-${track.artist.name}`} className="dense-card">
+                    <a key={`${track.name}-${track.artist.name}`} className="dense-card" href={track.url} target="_blank" rel="noreferrer">
                       <div className="item-rank">#{index + 1}</div>
                       <img className="item-image" src={getItemImage(track)} alt={track.name} onError={(event) => { event.currentTarget.src = FALLBACK_IMAGE }} />
                       <div className="item-info">
@@ -1502,7 +1502,7 @@ export default function App() {
                         <div className="item-details">{track.artist.name}</div>
                         <div className="dense-meta">{parseInt(track.playcount, 10).toLocaleString()} plays ({periodLabel(obsessionsPeriod)})</div>
                       </div>
-                    </div>
+                    </a>
                   ))}
                 </div>
               </section>
