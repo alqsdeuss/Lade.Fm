@@ -1288,7 +1288,7 @@ export default function App() {
                   <div className="extended-stat-card">
                     <h4>Average Track Length</h4>
                     <div className="value">{extendedStats.avgTrackLength}</div>
-                    <div className="subtext">Estimated from recent tracks</div>
+                    <div className="subtext">Estimated from your top 100 tracks</div>
                   </div>
                   <div className="extended-stat-card">
                     <h4>Next Milestone</h4>
