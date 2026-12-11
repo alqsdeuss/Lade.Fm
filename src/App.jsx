@@ -35,7 +35,10 @@ Chart.register(
 )
 
 const API_BASE = 'https://ws.audioscrobbler.com/2.0/'
-const DEFAULT_API_KEY = '3426144fbd1fffafc8951311aa7b7319'
+// Set VITE_LASTFM_API_KEY (see .env.example) to use your own key; the bundled key is a fallback.
+const DEFAULT_API_KEY = import.meta.env.VITE_LASTFM_API_KEY || '3426144fbd1fffafc8951311aa7b7319'
+// Last.fm error codes that mean the API key itself is the problem, not the request.
+const API_KEY_ERRORS = new Set([10, 26, 33])
 const FALLBACK_IMAGE = 'https://lastfm.freetls.fastly.net/i/u/300x300/2a96cbd8b46e442fc41c2b86b821562f.png'
 const periodLabel = (period) => {
   if (period === 'overall') return 'Overall'
@@ -46,6 +49,11 @@ const periodLabel = (period) => {
   if (period === '12month') return '1 Year'
   return period
 }
+
+// First-time visitors get the theme that matches their OS setting.
+const getPreferredTheme = () => (
+  window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+)
 
 const useLocalStorage = (key, initialValue) => {
   const [value, setValue] = useState(() => {
@@ -59,6 +67,12 @@ const useLocalStorage = (key, initialValue) => {
   }, [key, value])
 
   return [value, setValue]
+}
+
+// Last.fm returns a single object instead of an array when a list has one entry.
+const toArray = (value) => {
+  if (Array.isArray(value)) return value
+  return value ? [value] : []
 }
 
 const getItemImage = (item) => {
@@ -91,8 +105,10 @@ const useChart = () => {
 
 export default function App() {
   const [username, setUsername] = useLocalStorage('lastfm_username', '')
+  const [sharedUser] = useState(() => new URLSearchParams(window.location.search).get('user')?.trim() || '')
   const [inputUsername, setInputUsername] = useState(username)
-  const [theme, setTheme] = useLocalStorage('theme', 'light')
+  const [shareCopied, setShareCopied] = useState(false)
+  const [theme, setTheme] = useLocalStorage('theme', getPreferredTheme())
   const [activeTab, setActiveTab] = useState('overview')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -236,11 +252,22 @@ export default function App() {
   }, [theme])
 
   useEffect(() => {
-    if (username) {
-      setInputUsername(username)
-      loadAllData(username)
+    // A shared link (?user=name) takes priority over the saved username.
+    const initialUser = sharedUser || username
+    if (initialUser) {
+      if (initialUser !== username) setUsername(initialUser)
+      setInputUsername(initialUser)
+      loadAllData(initialUser)
     }
   }, [])
+
+  useEffect(() => {
+    // Keep the address bar shareable: it always points at the loaded profile.
+    const url = new URL(window.location.href)
+    if (username) url.searchParams.set('user', username)
+    else url.searchParams.delete('user')
+    window.history.replaceState(null, '', url)
+  }, [username])
 
   useEffect(() => {
     if (dataReady && username && activeTab === 'overview') {
@@ -276,7 +303,7 @@ export default function App() {
     const loadDevNowPlaying = async () => {
       try {
         const data = await fetchLastFM('user.getrecenttracks', { limit: 1 }, 'lendeerts')
-        const track = data.recenttracks.track?.[0]
+        const track = toArray(data.recenttracks?.track)[0]
         const isPlaying = Boolean(track?.['@attr']?.nowplaying)
         if (isPlaying) {
           setDevListening({
@@ -326,6 +353,12 @@ export default function App() {
     const data = await response.json()
 
     if (data.error) {
+      if (API_KEY_ERRORS.has(Number(data.error))) {
+        throw new Error(
+          `Last.fm rejected this site's API key (error ${data.error}: ${data.message}). ` +
+          'If you are hosting Lade.Fm, set VITE_LASTFM_API_KEY to your own key.'
+        )
+      }
       throw new Error(data.message || 'API Error')
     }
 
@@ -361,15 +394,24 @@ export default function App() {
 
     try {
       await loadUserInfo(user)
-      await Promise.all([
-        loadRecentTracks(user),
-        loadTopArtists(user, topPeriod.artists),
-        loadTopAlbums(user, topPeriod.albums),
-        loadTopTracks(user, topPeriod.tracks),
-        loadFriends(user),
-        loadObsessions(user, obsessionsPeriod, obsessionsLimit),
-        calculateAverageTrackLength(user)
-      ])
+      // Each section loads independently so one failing request (e.g. a private
+      // friends list) doesn't take down the rest of the dashboard.
+      const sections = [
+        ['Recent', loadRecentTracks(user)],
+        ['Top Artists', loadTopArtists(user, topPeriod.artists)],
+        ['Top Albums', loadTopAlbums(user, topPeriod.albums)],
+        ['Top Tracks', loadTopTracks(user, topPeriod.tracks)],
+        ['Friends', loadFriends(user)],
+        ['Obsessions', loadObsessions(user, obsessionsPeriod, obsessionsLimit)],
+        ['Average Track Length', calculateAverageTrackLength(user)]
+      ]
+      const results = await Promise.allSettled(sections.map(([, task]) => task))
+      const failed = sections
+        .filter((_, index) => results[index].status === 'rejected')
+        .map(([name]) => name)
+      if (failed.length) {
+        setError(`Some sections couldn't be loaded (${failed.join(', ')}). The rest of your dashboard is ready.`)
+      }
       setDataReady(true)
     } catch (err) {
       if (isUserNotFoundError(err)) {
@@ -393,7 +435,8 @@ export default function App() {
     }
     const registerDate = new Date(info.registered.unixtime * 1000)
     const daysSince = Math.max(1, Math.floor((Date.now() - registerDate.getTime()) / (1000 * 60 * 60 * 24)))
-    const avgDaily = Math.round(parseInt(info.playcount, 10) / daysSince)
+    const exactDaily = (parseInt(info.playcount, 10) || 0) / daysSince
+    const avgDaily = Math.round(exactDaily)
 
     setProfile({
       name: info.realname || info.name,
@@ -412,30 +455,36 @@ export default function App() {
       recentStreak: daysSince.toLocaleString()
     }))
 
-    const currentScrobbles = parseInt(info.playcount, 10)
+    const currentScrobbles = parseInt(info.playcount, 10) || 0
     const nextMilestone = Math.ceil((currentScrobbles + 1) / 1000) * 1000
     const remaining = nextMilestone - currentScrobbles
-    const daysToMilestone = Math.ceil(remaining / avgDaily)
-    const milestoneDate = new Date()
-    milestoneDate.setDate(milestoneDate.getDate() + daysToMilestone)
+    // Use the unrounded rate so low-activity accounts (< 0.5 plays/day) don't divide by zero.
+    let milestoneText = 'Not enough activity to estimate'
+    if (exactDaily > 0) {
+      const daysToMilestone = Math.ceil(remaining / exactDaily)
+      const milestoneDate = new Date()
+      milestoneDate.setDate(milestoneDate.getDate() + daysToMilestone)
+      const dayLabel = daysToMilestone === 1 ? 'day' : 'days'
+      milestoneText = `Est. ${milestoneDate.toLocaleDateString()} (${daysToMilestone.toLocaleString()} ${dayLabel})`
+    }
 
     setExtendedStats((prev) => ({
       ...prev,
       nextMilestone: nextMilestone.toLocaleString(),
-      milestoneDate: `Est. ${milestoneDate.toLocaleDateString()} (${daysToMilestone} days)`,
+      milestoneDate: milestoneText,
       milestoneProgress: ((currentScrobbles % 1000) / 1000) * 100
     }))
   }
 
   const loadRecentTracks = async (user) => {
     const data = await fetchLastFM('user.getrecenttracks', { limit: 20 }, user)
-    const tracks = data.recenttracks.track || []
+    const tracks = toArray(data.recenttracks.track)
     setRecentTracks(tracks)
   }
 
   const loadTopArtists = async (user, period = 'overall') => {
     const data = await fetchLastFM('user.gettopartists', { period, limit: 50 }, user)
-    const artists = data.topartists.artist || []
+    const artists = toArray(data.topartists.artist)
     setTopArtists(artists)
     setStatsOverview((prev) => ({
       ...prev,
@@ -453,7 +502,7 @@ export default function App() {
 
   const loadTopAlbums = async (user, period = 'overall') => {
     const data = await fetchLastFM('user.gettopalbums', { period, limit: 50 }, user)
-    const albums = data.topalbums.album || []
+    const albums = toArray(data.topalbums.album)
     setTopAlbums(albums)
     setMiniTop((prev) => ({
       ...prev,
@@ -467,7 +516,7 @@ export default function App() {
 
   const loadTopTracks = async (user, period = 'overall') => {
     const data = await fetchLastFM('user.gettoptracks', { period, limit: 50 }, user)
-    const tracks = data.toptracks.track || []
+    const tracks = toArray(data.toptracks.track)
     setTopTracks(tracks)
     setMiniTop((prev) => ({
       ...prev,
@@ -482,7 +531,7 @@ export default function App() {
 
   const loadFriends = async (user) => {
     const data = await fetchLastFM('user.getfriends', { limit: 20 }, user)
-    const friendsList = data.friends.user || []
+    const friendsList = toArray(data.friends.user)
 
     const detailed = await Promise.all(
       friendsList.slice(0, 12).map(async (friend) => {
@@ -500,7 +549,7 @@ export default function App() {
 
   const loadObsessions = async (user, period = '7day', limit = 20) => {
     const data = await fetchLastFM('user.gettoptracks', { period, limit }, user)
-    setObsessions(data.toptracks.track || [])
+    setObsessions(toArray(data.toptracks?.track))
   }
 
   const getDailyScrobbles = async (user) => {
@@ -533,7 +582,7 @@ export default function App() {
 
   const getHourlyStats = async (user) => {
     const data = await fetchLastFM('user.getrecenttracks', { limit: 200 }, user)
-    const tracks = data.recenttracks.track || []
+    const tracks = toArray(data.recenttracks.track)
     const hours = new Array(24).fill(0)
 
     tracks.forEach((track) => {
@@ -581,12 +630,14 @@ export default function App() {
 
       try {
         tagsData = await fetchLastFM('user.gettoptags', { limit: 10 }, user)
-        setGenreTags(tagsData.toptags.tag.slice(0, 8))
+        setGenreTags(toArray(tagsData.toptags?.tag).slice(0, 8))
       } catch (err) {
         setGenreTags([])
       }
 
-      if (!artistsData?.topartists?.artist?.length) return
+      const chartArtists = toArray(artistsData?.topartists?.artist)
+      const chartAlbums = toArray(albumsData?.topalbums?.album)
+      if (!chartArtists.length) return
 
       let dailyStats = { labels: [], data: [] }
       let hourlyData = new Array(24).fill(0)
@@ -601,8 +652,8 @@ export default function App() {
         hourlyData = new Array(24).fill(0)
       }
 
-      const totalPlays = artistsData.topartists.artist.reduce((sum, a) => sum + parseInt(a.playcount, 10), 0)
-      const topArtistPlays = parseInt(artistsData.topartists.artist[0]?.playcount || 0, 10)
+      const totalPlays = chartArtists.reduce((sum, a) => sum + parseInt(a.playcount, 10), 0)
+      const topArtistPlays = parseInt(chartArtists[0]?.playcount || 0, 10)
       const diversity = Math.round((1 - topArtistPlays / Math.max(totalPlays, 1)) * 100)
 
       const maxActivity = dailyStats.data.length ? Math.max(...dailyStats.data) : 0
@@ -624,10 +675,10 @@ export default function App() {
           createChart(artistsCtx, {
             type: 'doughnut',
             data: {
-              labels: artistsData.topartists.artist.map((a) => a.name),
+              labels: chartArtists.map((a) => a.name),
               datasets: [
                 {
-                  data: artistsData.topartists.artist.map((a) => parseInt(a.playcount, 10)),
+                  data: chartArtists.map((a) => parseInt(a.playcount, 10)),
                   backgroundColor: [
                     '#d51007', '#e62117', '#f73227', '#ff4337', '#ff5447',
                     '#ff6557', '#ff7667', '#ff8777', '#ff9887', '#ffa997'
@@ -759,11 +810,11 @@ export default function App() {
           createChart(albumsCtx, {
             type: 'bar',
             data: {
-              labels: albumsData.topalbums.album.map((a) => a.name),
+              labels: chartAlbums.map((a) => a.name),
               datasets: [
                 {
                   label: 'Plays',
-                  data: albumsData.topalbums.album.map((a) => parseInt(a.playcount, 10)),
+                  data: chartAlbums.map((a) => parseInt(a.playcount, 10)),
                   backgroundColor: '#b31217',
                   borderRadius: 6,
                   barThickness: 28
@@ -783,7 +834,7 @@ export default function App() {
         )
       }
 
-      const weeklyTracks = weeklyData.weeklytrackchart?.track?.slice(0, 8) || []
+      const weeklyTracks = toArray(weeklyData.weeklytrackchart?.track).slice(0, 8)
       const weeklyTracksCanvas = weeklyTracksChartRef.current
       const weeklyTracksCtx = weeklyTracksCanvas?.getContext('2d')
       if (weeklyTracksCtx) {
@@ -822,7 +873,7 @@ export default function App() {
       if (tagsCtx && tagsData?.toptags?.tag) {
         const existing = Chart.getChart(tagsCanvas)
         if (existing) existing.destroy()
-        const topTags = tagsData.toptags.tag.slice(0, 8)
+        const topTags = toArray(tagsData.toptags?.tag).slice(0, 8)
         charts.push(
           createChart(tagsCtx, {
             type: 'doughnut',
@@ -863,7 +914,7 @@ export default function App() {
   const calculateAverageTrackLength = async (user) => {
     try {
       const data = await fetchLastFM('user.gettoptracks', { limit: 100, period: 'overall' }, user)
-      const tracks = data.toptracks.track || []
+      const tracks = toArray(data.toptracks.track)
       let totalSeconds = 0
       let count = 0
 
@@ -926,7 +977,7 @@ export default function App() {
     setLoading(true)
     try {
       const data = await fetchLastFM('user.gettopalbums', { period, limit: totalItems })
-      const albums = data.topalbums.album || []
+      const albums = toArray(data.topalbums.album)
       setCollageGrid((prev) => ({
         ...prev,
         items: albums
@@ -981,7 +1032,20 @@ export default function App() {
     setUsername('')
     setInputUsername('')
     setShowLogout(false)
-    window.location.reload()
+    // Drop ?user= so the reload doesn't sign straight back into the same profile.
+    window.location.replace(window.location.pathname)
+  }
+
+  const copyShareLink = async () => {
+    const link = `${window.location.origin}${window.location.pathname}?user=${encodeURIComponent(username)}`
+    try {
+      await navigator.clipboard.writeText(link)
+      setShareCopied(true)
+      window.setTimeout(() => setShareCopied(false), 2000)
+    } catch (err) {
+      // Clipboard API can be unavailable (insecure context, denied permission).
+      window.prompt('Copy this link to share your stats:', link)
+    }
   }
 
   const toggleTheme = () => setTheme(theme === 'dark' ? 'light' : 'dark')
@@ -1054,7 +1118,13 @@ export default function App() {
           <>
             {!isAuthed && (
               <div id="setupSection" className="setup-wrapper">
-                <div className="setup-card">
+                <form
+                  className="setup-card"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    saveAndLoad()
+                  }}
+                >
                   <h2>Connect Your Last.fm Account</h2>
                   <p className="setup-description">
                     Enter your Last.fm username to unlock comprehensive music statistics, charts, and insights about your listening habits.
@@ -1065,12 +1135,15 @@ export default function App() {
                       type="text"
                       id="username"
                       placeholder="Enter your username"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       value={inputUsername}
                       onChange={(event) => setInputUsername(event.target.value)}
                     />
                   </div>
-                  <button className="btn-primary" onClick={saveAndLoad}>Load Statistics</button>
-                </div>
+                  <button className="btn-primary" type="submit">Load Statistics</button>
+                </form>
               </div>
             )}
 
@@ -1105,7 +1178,12 @@ export default function App() {
                         </div>
                       </div>
                     </div>
-                    <button className="logout-btn" onClick={logout}>Logout</button>
+                    <div className="profile-actions">
+                      <button className="logout-btn share-btn" type="button" onClick={copyShareLink}>
+                        {shareCopied ? 'Link copied!' : 'Copy link'}
+                      </button>
+                      <button className="logout-btn" type="button" onClick={logout}>Logout</button>
+                    </div>
                   </div>
                 </div>
 
@@ -1210,7 +1288,7 @@ export default function App() {
                   <div className="extended-stat-card">
                     <h4>Average Track Length</h4>
                     <div className="value">{extendedStats.avgTrackLength}</div>
-                    <div className="subtext">Estimated from recent tracks</div>
+                    <div className="subtext">Estimated from your top 100 tracks</div>
                   </div>
                   <div className="extended-stat-card">
                     <h4>Next Milestone</h4>
@@ -1330,14 +1408,14 @@ export default function App() {
                 </div>
                 <div className="items-grid">
                   {topArtists.map((artist, index) => (
-                    <div key={artist.name} className="item-card">
+                    <a key={artist.name} className="item-card" href={artist.url} target="_blank" rel="noreferrer">
                       <div className="item-rank">#{index + 1}</div>
                       <img className="item-image" src={getItemImage(artist)} alt={artist.name} onError={(event) => { event.currentTarget.src = FALLBACK_IMAGE }} />
                       <div className="item-info">
                         <div className="item-name">{artist.name}</div>
                         <div className="item-details">{parseInt(artist.playcount, 10).toLocaleString()} scrobbles</div>
                       </div>
-                    </div>
+                    </a>
                   ))}
                 </div>
               </section>
@@ -1362,7 +1440,7 @@ export default function App() {
                 </div>
                 <div className="items-grid">
                   {topAlbums.map((album, index) => (
-                    <div key={`${album.name}-${album.artist.name}`} className="item-card">
+                    <a key={`${album.name}-${album.artist.name}`} className="item-card" href={album.url} target="_blank" rel="noreferrer">
                       <div className="item-rank">#{index + 1}</div>
                       <img className="item-image" src={getItemImage(album)} alt={album.name} onError={(event) => { event.currentTarget.src = FALLBACK_IMAGE }} />
                       <div className="item-info">
@@ -1370,7 +1448,7 @@ export default function App() {
                         <div className="item-details">{album.artist.name}</div>
                         <div className="item-plays">{parseInt(album.playcount, 10).toLocaleString()} plays</div>
                       </div>
-                    </div>
+                    </a>
                   ))}
                 </div>
               </section>
@@ -1395,7 +1473,7 @@ export default function App() {
                 </div>
                 <div className="items-grid">
                   {topTracks.map((track, index) => (
-                    <div key={`${track.name}-${track.artist.name}`} className="item-card">
+                    <a key={`${track.name}-${track.artist.name}`} className="item-card" href={track.url} target="_blank" rel="noreferrer">
                       <div className="item-rank">#{index + 1}</div>
                       <img className="item-image" src={getItemImage(track)} alt={track.name} onError={(event) => { event.currentTarget.src = FALLBACK_IMAGE }} />
                       <div className="item-info">
@@ -1403,7 +1481,7 @@ export default function App() {
                         <div className="item-details">{track.artist.name}</div>
                         <div className="item-plays">{parseInt(track.playcount, 10).toLocaleString()} plays</div>
                       </div>
-                    </div>
+                    </a>
                   ))}
                 </div>
               </section>
@@ -1417,14 +1495,14 @@ export default function App() {
                 </div>
                 <div className="items-grid">
                   {friends.map((friend) => (
-                    <div key={friend.name} className="item-card" onClick={() => window.open(friend.url, '_blank')}>
+                    <a key={friend.name} className="item-card" href={friend.url} target="_blank" rel="noreferrer">
                       <img className="item-image" style={{ borderRadius: '50%' }} src={getItemImage(friend)} alt={friend.name} onError={(event) => { event.currentTarget.src = FALLBACK_IMAGE }} />
                       <div className="item-info">
                         <div className="item-name">{friend.name}</div>
                         <div className="item-details">{friend.realname || ''}</div>
                         <div className="item-plays">{parseInt(friend.playcount || 0, 10).toLocaleString()} scrobbles</div>
                       </div>
-                    </div>
+                    </a>
                   ))}
                 </div>
               </section>
@@ -1456,7 +1534,7 @@ export default function App() {
                 </div>
                 <div className="dense-list">
                   {obsessions.map((track, index) => (
-                    <div key={`${track.name}-${track.artist.name}`} className="dense-card">
+                    <a key={`${track.name}-${track.artist.name}`} className="dense-card" href={track.url} target="_blank" rel="noreferrer">
                       <div className="item-rank">#{index + 1}</div>
                       <img className="item-image" src={getItemImage(track)} alt={track.name} onError={(event) => { event.currentTarget.src = FALLBACK_IMAGE }} />
                       <div className="item-info">
@@ -1464,7 +1542,7 @@ export default function App() {
                         <div className="item-details">{track.artist.name}</div>
                         <div className="dense-meta">{parseInt(track.playcount, 10).toLocaleString()} plays ({periodLabel(obsessionsPeriod)})</div>
                       </div>
-                    </div>
+                    </a>
                   ))}
                 </div>
               </section>

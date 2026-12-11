@@ -8,12 +8,23 @@ Lade.Fm is a Last.fm insights dashboard that turns your listening history into c
 - Genre/tag insights and diversity scoring
 - Collage generator for sharing your top albums
 - Mobile‑friendly responsive layout
+- Shareable profile links (`/?user=<username>`) with a one‑click **Copy link** button
+- Every artist, album, track and friend card links to its Last.fm page
 
 ## Getting Started
 ```bash
 npm install
 npm run dev
 ```
+
+### Last.fm API key
+The app falls back to a bundled key, but Last.fm can restrict or revoke shared keys (e.g. error 33, "Pro Required"). To use your own:
+
+1. Create a key at https://www.last.fm/api/account/create
+2. Copy `.env.example` to `.env.local` and set `VITE_LASTFM_API_KEY`
+3. Restart `npm run dev`
+
+On Vercel, add `VITE_LASTFM_API_KEY` under **Project → Settings → Environment Variables** and redeploy.
 
 Build for production:
 ```bash
